@@ -12,6 +12,7 @@ export interface HudCallbacks {
   onRecallClick: () => void;
   onToggleCameraLock: () => void;
   onToggleMute: () => void;
+  onToggleBloom: () => void;
   onPlayAgain: () => void;
 }
 
@@ -31,6 +32,7 @@ export class GameHud {
   private guideEl: HTMLDivElement;
   private lockBtn: HTMLButtonElement;
   private muteBtn: HTMLButtonElement;
+  private bloomBtn: HTMLButtonElement;
   private lastHudStamp = 0;
   private lastModalKey = '';
 
@@ -56,6 +58,11 @@ export class GameHud {
     this.muteBtn.textContent = '🔊 音效';
     this.muteBtn.onclick = () => this.cb.onToggleMute();
 
+    this.bloomBtn = document.createElement('button');
+    this.bloomBtn.className = 'hud-mini-btn';
+    this.bloomBtn.textContent = '✨ 高画质 Bloom';
+    this.bloomBtn.onclick = () => this.cb.onToggleBloom();
+
     const guideBtn = document.createElement('button');
     guideBtn.className = 'hud-mini-btn';
     guideBtn.textContent = '❓ 操作说明';
@@ -69,7 +76,7 @@ export class GameHud {
     restartBtn.textContent = '🔄 重选英雄';
     restartBtn.onclick = () => this.cb.onPlayAgain();
 
-    topLeft.append(this.lockBtn, this.muteBtn, guideBtn, restartBtn);
+    topLeft.append(this.lockBtn, this.muteBtn, this.bloomBtn, guideBtn, restartBtn);
     this.root.appendChild(topLeft);
 
     this.guideEl = document.createElement('div');
@@ -167,6 +174,10 @@ export class GameHud {
 
   setMuted(muted: boolean): void {
     this.muteBtn.textContent = muted ? '🔇 静音' : '🔊 音效';
+  }
+
+  setBloomEnabled(enabled: boolean): void {
+    this.bloomBtn.textContent = enabled ? '✨ 高画质 Bloom' : '⚡ 流畅模式';
   }
 
   toggleShop(): void {

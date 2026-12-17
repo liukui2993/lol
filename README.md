@@ -1,37 +1,52 @@
-# 英雄联盟 · 单机 5v5 召唤师峡谷复刻版
+# 英雄联盟 · 单机 5v5 高精 3D 峡谷复刻版 (v2.0)
 
-基于 **TypeScript + Three.js (3D WebGL2) + Vite + Vitest** 构建的单机 5v5 MOBA 游戏复刻项目，包含 10 位独立技能组英雄、9 名全自动分路电脑 AI、完整召唤师峡谷 3D 场景、防御塔真实仇恨、兵线/野区/大小龙、战争迷雾与草丛隐身、装备商店及经典海克斯风 HUD。
+基于 **TypeScript + Three.js (WebGL2 + UnrealBloomPass + GLSL Shader) + glTF 2.0 (.glb) + Electron** 构建的单机 5v5 MOBA 游戏：
 
-## 在 Windows `F:\lol` 本地运行与开发
+- **21 个高精度二进制 `.glb` 3D 模型**（`public/models/champions/*.glb` 与 `public/models/structures/*.glb`）：16 位英雄专属装甲/武器/发型/披风/尾巴多部件 PBR 模型 + 防御塔/水晶/主水晶/炼狱亚龙/纳什男爵，由 `GLTFLoader` 加载，并原生支持 `AnimationMixer`（将你自己的外部 `.glb` 放进同名路径即可无缝替换！）。
+- **16 位全位置英雄 × 64 个主动技能 + 16 个被动**：
+  - 上单：**盖伦、德莱厄斯、墨菲特**
+  - 打野：**盲僧、阿木木**
+  - 中单：**阿狸、拉克丝、亚索（真实风墙拦弹道 + Q3 旋风接大）、劫（影分身同步 Q/E + 换位 + 死亡印记）**
+  - 射手：**伊泽瑞尔、艾希、金克丝（Q 机枪/火箭筒切换 + 夹子 + 全图火箭）、薇恩（三环真伤 + 翻滚隐身 + 钉墙）**
+  - 辅助：**布里茨、索拉卡、锤石（钩锁二段 + 灯笼 + 五边形幽冥牢笼）**
+- **深度画质优化**：2048×2048 手绘 PBR 贴图（漫反射 + 法线凹凸 + 粗糙度）、自定义 **GLSL 流动河道水体着色器**、**UnrealBloomPass 辉光后处理 + ACES Filmic 色调映射**（左上角可一键切换高画质 Bloom / 流畅模式）、基地发光方尖碑、动态火炬光源、飘动萤火虫与 3×3 羽化战争迷雾。
+- **空间分层音效与语音播报**：基于 Web Audio API 的立体声声像衰减、分层剑刃/风啸/爆炸/激光/防塔告警/金币音效、峡谷微风环境底噪与击杀语音播报。
+- **一键打包 Windows `.exe` 桌面单机版**：内置完整 Electron + `electron-builder` 配置与自定义 256×256 图标。
 
-1. **安装环境**：确保本机已安装 [Node.js 20+](https://nodejs.org/) 与推荐开发 IDE **[VS Code](https://code.visualstudio.com/)**。
-2. **拉取/拷贝项目到 `F:\lol`**，用 VS Code 打开 `F:\lol` 文件夹。
-3. **安装依赖并启动**：
-   ```bash
-   npm install
-   npm run dev
-   ```
-   打开浏览器访问终端输出的地址（默认 `http://localhost:5173`）即可开始 5v5 单机对决。
-4. **运行自动化测试与打包**：
-   ```bash
-   npm test
-   npm run build
-   ```
+## 在 Windows `F:\lol` 本地开发、运行与打包 `.exe`
+
+```powershell
+# 1. 拉取最新代码
+git clone https://github.com/liukui2993/lol.git F:\lol
+cd F:\lol
+
+# 2. 安装依赖
+npm install
+
+# 3. 浏览器开发调试（VS Code 打开 F:\lol）
+npm run dev
+
+# 4. 直接以桌面端 Electron 窗口启动（支持 F11 全屏）
+npm run electron:start
+
+# 5. 一键打包独立 Windows 安装包 & 绿色便携版 .exe（输出到 release\ 目录）
+npm run build:exe
+# 或只打单文件绿色版 .exe：
+npm run build:exe:portable
+```
+
+> 提示：如需重新生成全部 21 个 `.glb` 3D 模型或替换图标，可运行 `npm run generate:models` 与 `npm run generate:icon`。
 
 ## 经典 LOL 操作键位
 
 | 按键 | 功能 |
 |---|---|
 | **右键** | 移动 / 选中并普攻敌方英雄、小兵、野怪或防御塔 |
-| **A + 左键** | 攻击移动（走 A） |
-| **Q / W / E / R** | 向鼠标方向施放四个英雄技能 |
+| **A + 左键** | 显示普攻射程圈并执行攻击移动（走 A） |
+| **Q / W / E / R** | 向鼠标方向施放英雄技能（支持亚索 Q3/风墙、劫 W2 换位、锤石 Q2 飞锁等） |
 | **Ctrl + Q/W/E/R** | 快捷升级对应技能（也可点击技能上方金色 `+` 按钮） |
 | **D / F** | 召唤师技能（闪现 / 点燃或治疗） |
 | **4** | 在鼠标位置放置侦查守卫（插眼开视野） |
-| **B** | 原地 4 秒回城至泉水（受击打断） |
-| **S** | 立即停止移动 |
-| **P** | 打开 / 关闭装备商店（泉水或阵亡时可购买/右键出售） |
-| **Tab** | 按住查看 5v5 双方实时战绩、补刀与出装面板 |
-| **Y / Space** | 切换锁定/自由视角；按住 Space 视角瞬间回中；支持鼠标滚轮缩放与点击/右键小地图 |
-
-详细架构设计与开发规划请参阅 [docs/DESIGN_AND_PLAN.md](docs/DESIGN_AND_PLAN.md)。
+| **B / S** | 回城泉水（4 秒）/ 立即停止 |
+| **P / Tab** | 打开装备商店 / 按住查看 5v5 实时战绩板 |
+| **Y / Space / F11** | 锁定/自由视角 · 视角回中 · 桌面端全屏切换 |

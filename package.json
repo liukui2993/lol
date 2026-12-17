@@ -1,21 +1,62 @@
 {
   "name": "lol-singleplayer-5v5",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "private": true,
-  "description": "Single-player 5v5 League of Legends 3D MOBA recreation with autonomous bot AI",
+  "description": "Single-player 5v5 League of Legends 3D MOBA recreation with high-precision .glb models, 16 champions, Bloom VFX, and Electron Windows .exe packaging",
   "type": "module",
+  "main": "electron/main.cjs",
   "scripts": {
     "dev": "vite --host 0.0.0.0 --port 5173",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview --host 0.0.0.0 --port 4173",
     "test": "vitest run",
-    "test:watch": "vitest"
+    "test:watch": "vitest",
+    "generate:models": "node scripts/generate-glb-models.mjs",
+    "generate:icon": "node scripts/generate-icon.mjs",
+    "electron:start": "npm run build && electron .",
+    "build:exe": "npm run build && electron-builder --win",
+    "build:exe:portable": "npm run build && electron-builder --win portable"
+  },
+  "build": {
+    "appId": "com.lol.singleplayer5v5",
+    "productName": "LOL-5v5-Singleplayer",
+    "directories": {
+      "output": "release",
+      "buildResources": "build"
+    },
+    "files": [
+      "dist/**/*",
+      "electron/**/*",
+      "build/icon.png",
+      "package.json"
+    ],
+    "win": {
+      "icon": "build/icon.png",
+      "target": [
+        {
+          "target": "nsis",
+          "arch": ["x64"]
+        },
+        {
+          "target": "portable",
+          "arch": ["x64"]
+        }
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "shortcutName": "LOL 5v5 单机版"
+    }
   },
   "dependencies": {
     "three": "^0.170.0"
   },
   "devDependencies": {
     "@types/three": "^0.170.0",
+    "electron": "^33.2.0",
+    "electron-builder": "^25.1.8",
     "typescript": "^5.7.2",
     "vite": "^6.0.3",
     "vitest": "^2.1.8"

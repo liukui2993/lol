@@ -365,6 +365,50 @@ function castBotCombatAbilities(engine: GameEngine, bot: ChampionEntity, target:
       if (d <= 11.0) engine.castAbility(bot, 'Q', target.pos);
       if (d <= 11.0) engine.castAbility(bot, 'E', target.pos);
       break;
+    case 'yasuo':
+      if (d <= 7.2 && d > 3.2) engine.castAbility(bot, 'E', target.pos, target.id);
+      if (d <= 7.4 || (bot.effects.yasuoQStacks >= 2 && d <= 13.5)) engine.castAbility(bot, 'Q', target.pos);
+      if (d <= 9.0 && bot.hp / bot.stats.maxHp < 0.7) engine.castAbility(bot, 'W', target.pos);
+      if (d <= 15.0 && (target.effects.knockupTimer > 0 || (d <= 8.0 && targetHpRatio < 0.45))) {
+        engine.castAbility(bot, 'R', target.pos, target.id);
+      }
+      break;
+    case 'zed':
+      if (d <= 10.0 && bot.effects.zedShadowTimer <= 0) engine.castAbility(bot, 'W', target.pos);
+      if (d <= 12.5) engine.castAbility(bot, 'Q', target.pos);
+      if (d <= 4.4) engine.castAbility(bot, 'E', bot.pos);
+      if (d <= 10.0 && targetHpRatio < 0.65) engine.castAbility(bot, 'R', target.pos, target.id);
+      break;
+    case 'jinx': {
+      // Switch to rockets at longer range, minigun up close
+      const wantRocket = d > 9.2;
+      if (wantRocket !== bot.effects.jinxRocketMode) engine.castAbility(bot, 'Q', bot.pos);
+      if (d <= 15.0 && d > 5.0) engine.castAbility(bot, 'W', target.pos);
+      if (d <= 10.5) engine.castAbility(bot, 'E', target.pos);
+      if (d <= 32.0 && targetHpRatio < 0.38) engine.castAbility(bot, 'R', target.pos);
+      break;
+    }
+    case 'vayne':
+      if (d <= 10.5 && bot.hp / bot.stats.maxHp < 0.85) engine.castAbility(bot, 'R', bot.pos);
+      if (d <= 9.5) engine.castAbility(bot, 'W', bot.pos);
+      if (d <= 9.5) {
+        const side = dirBetween(target.pos, bot.pos);
+        engine.castAbility(bot, 'Q', { x: bot.pos.x + side.z * 4.5, z: bot.pos.z - side.x * 4.5 });
+      }
+      if (d <= 5.0) engine.castAbility(bot, 'E', target.pos, target.id);
+      break;
+    case 'thresh':
+      if (d <= 13.0 && d >= 3.5) engine.castAbility(bot, 'Q', target.pos);
+      if (d <= 5.5) engine.castAbility(bot, 'E', bot.pos);
+      if (d <= 5.2 && targetHpRatio < 0.7) engine.castAbility(bot, 'R', bot.pos);
+      if (bot.hp / bot.stats.maxHp < 0.72) engine.castAbility(bot, 'W', bot.pos);
+      break;
+    case 'malphite':
+      if (d <= 14.0 && d >= 4.0) engine.castAbility(bot, 'R', target.pos);
+      if (d <= 10.2) engine.castAbility(bot, 'Q', target.pos, target.id);
+      if (d <= 4.2) engine.castAbility(bot, 'W', bot.pos);
+      if (d <= 5.0) engine.castAbility(bot, 'E', bot.pos);
+      break;
   }
 }
 
@@ -377,12 +421,14 @@ function castBotFarmAbilities(engine: GameEngine, bot: ChampionEntity, targetPos
   } else if (bot.defId === 'leesin') {
     engine.castAbility(bot, 'E', bot.pos);
     engine.castAbility(bot, 'Q', targetPos);
-  } else if (bot.defId === 'ahri' || bot.defId === 'ezreal') {
+  } else if (bot.defId === 'ahri' || bot.defId === 'ezreal' || bot.defId === 'yasuo' || bot.defId === 'zed') {
     engine.castAbility(bot, 'Q', targetPos, targetId);
   } else if (bot.defId === 'lux') {
     engine.castAbility(bot, 'E', targetPos);
   } else if (bot.defId === 'ashe') {
     engine.castAbility(bot, 'W', targetPos);
+  } else if (bot.defId === 'malphite') {
+    engine.castAbility(bot, 'E', bot.pos);
   }
 }
 

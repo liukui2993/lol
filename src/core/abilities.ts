@@ -6,12 +6,15 @@ import {
   GroundZoneEntity,
   ProjectileEntity,
   SummonerSpellId,
+  TrapEntity,
   Vec2,
+  VfxEvent,
+  WindWallEntity,
 } from './types';
 import { CHAMPIONS_BY_ID } from './champions';
 import { cooldownWithHaste, isHardCCed, isImmobilized } from './combat';
-import { angleBetween, clamp, dirBetween, dist, isInCone, pointToSegmentDist } from './math';
-import { resolveMapCollision } from './mapData';
+import { angleBetween, dirBetween, dist, isInCone, pointToSegmentDist } from './math';
+import { resolveMapCollision, WALL_OBSTACLES } from './mapData';
 
 export interface AbilityContext {
   now: number;
@@ -28,28 +31,17 @@ export interface AbilityContext {
   healChampion: (target: ChampionEntity, amount: number) => void;
   spawnProjectile: (proj: Omit<ProjectileEntity, 'id' | 'traveled' | 'hitIds' | 'alive'>) => void;
   spawnGroundZone: (zone: Omit<GroundZoneEntity, 'id' | 'tickAccum' | 'triggered'>) => void;
+  spawnWindWall: (wall: Omit<WindWallEntity, 'id'>) => void;
+  spawnTrap: (trap: Omit<TrapEntity, 'id' | 'triggered'>) => void;
   placeWard: (owner: ChampionEntity, pos: Vec2, range?: number, duration?: number) => void;
   emitVfx: (
-    type:
-      | 'hit_spark'
-      | 'level_up'
-      | 'gold_pop'
-      | 'damage_number'
-      | 'heal_ring'
-      | 'ring_burst'
-      | 'laser_beam'
-      | 'sword_drop'
-      | 'flash_blink'
-      | 'hook_chain'
-      | 'death_burst'
-      | 'recall_complete'
-      | 'click_marker',
+    type: VfxEvent['type'],
     pos: Vec2,
     color: string,
     opts?: { endPos?: Vec2; radius?: number; text?: string; ttl?: number },
   ) => void;
   emitAudio: (
-    type: 'ability_cast' | 'ultimate' | 'flash' | 'hit_impact',
+    type: 'ability_cast' | 'ultimate' | 'flash' | 'hit_impact' | 'wind_slash' | 'explosion',
     pos?: Vec2,
     volume?: number,
   ) => void;
@@ -97,6 +89,37 @@ export function castChampionAbility(
     return executeAhriDash(ctx, caster, targetPos, false);
   }
 
+  // Zed W2: swap positions with living shadow!
+  if (caster.defId === 'zed' && slot === 'W' && caster.effects.zedShadowTimer > 0 && caster.effects.zedShadowPos) {
+    if (isImmobilized(caster.effects)) return false;
+    const oldPos = { ...caster.pos };
+    caster.pos = resolveMapCollision(caster.effects.zedShadowPos, caster.radius);
+    caster.effects.zedShadowPos = oldPos;
+    caster.recallTimer = 0;
+    ctx.emitVfx('flash_blink', oldPos, '#ef4444', { endPos: { ...caster.pos }, radius: 2.0, ttl: 0.4 });
+    ctx.emitAudio('flash', caster.pos, 0.75);
+    return true;
+  }
+
+  // Thresh Q2: fly to hooked target!
+  if (caster.defId === 'thresh' && slot === 'Q' && caster.effects.threshQMarkTimer > 0 && caster.effects.threshQTargetId) {
+    const hooked = ctx.findEntityById(caster.effects.threshQTargetId);
+    if (hooked && hooked.alive && dist(caster.pos, hooked.pos) <= 18) {
+      caster.effects.threshQMarkTimer = 0;
+      caster.effects.threshQTargetId = null;
+      caster.recallTimer = 0;
+      caster.dashState = {
+        startPos: { ...caster.pos },
+        endPos: { ...hooked.pos },
+        elapsed: 0,
+        duration: 0.28,
+      };
+      ctx.emitVfx('hook_chain', caster.pos, '#10b981', { endPos: { ...hooked.pos }, ttl: 0.35 });
+      ctx.emitAudio('ability_cast', caster.pos, 0.75);
+      return true;
+    }
+  }
+
   // Standard cooldown and mana checks
   if (caster.abilityCooldowns[slot] > 0) return false;
   const manaCost = spec.manaCost[Math.min(rank - 1, spec.manaCost.length - 1)] ?? 0;
@@ -106,7 +129,10 @@ export function castChampionAbility(
   const isDashAbility =
     (caster.defId === 'leesin' && slot === 'W') ||
     (caster.defId === 'ezreal' && slot === 'E') ||
-    (caster.defId === 'ahri' && slot === 'R');
+    (caster.defId === 'ahri' && slot === 'R') ||
+    (caster.defId === 'yasuo' && slot === 'E') ||
+    (caster.defId === 'vayne' && slot === 'Q') ||
+    (caster.defId === 'malphite' && slot === 'R');
   if (isDashAbility && isImmobilized(caster.effects)) return false;
 
   // Cancel recall on cast
@@ -732,6 +758,426 @@ export function castChampionAbility(
           }
         }
         ctx.emitAudio('ultimate', caster.pos, 0.9);
+      }
+      break;
+    }
+
+    case 'yasuo': {
+      if (slot === 'Q') {
+        const isCrit = Math.random() < caster.stats.critChance;
+        const dmg = (35 + rank * 25 + ad * 1.05) * (isCrit ? 1.65 : 1.0);
+        if (caster.effects.yasuoQStacks >= 2 && caster.effects.yasuoQTimer > 0) {
+          // Q3 Gathering Storm Tornado!
+          caster.effects.yasuoQStacks = 0;
+          caster.effects.yasuoQTimer = 0;
+          ctx.spawnProjectile({
+            sourceId: caster.id,
+            sourceKind: 'champion',
+            team: caster.team,
+            pos: { ...caster.pos },
+            startPos: { ...caster.pos },
+            dir,
+            speed: 25,
+            maxRange: 14.5,
+            radius: 1.5,
+            color: '#7dd3fc',
+            damage: dmg * 1.15,
+            damageType: 'physical',
+            pierceCount: -1,
+            isAutoAttack: false,
+            abilityTag: 'yasuo_q3',
+          });
+          ctx.emitVfx('wind_slash', caster.pos, '#7dd3fc', { endPos: { x: caster.pos.x + dir.x * 8, z: caster.pos.z + dir.z * 8 }, ttl: 0.45 });
+          ctx.emitAudio('wind_slash', caster.pos, 0.85);
+        } else {
+          // Fast linear thrust!
+          const endPos = { x: caster.pos.x + dir.x * spec.range, z: caster.pos.z + dir.z * spec.range };
+          let hitAny = false;
+          for (const e of enemies) {
+            if (pointToSegmentDist(e.pos, caster.pos, endPos) <= 1.2 + e.radius) {
+              ctx.applyDamage(caster, e, dmg, 'physical');
+              ctx.emitVfx('hit_spark', e.pos, '#38bdf8', { radius: 1.6, ttl: 0.28 });
+              hitAny = true;
+            }
+          }
+          if (hitAny) {
+            caster.effects.yasuoQStacks = Math.min(2, caster.effects.yasuoQStacks + 1);
+            caster.effects.yasuoQTimer = 6.5;
+          }
+          ctx.emitVfx('wind_slash', caster.pos, '#38bdf8', { endPos, radius: 1.2, ttl: 0.25 });
+          ctx.emitAudio('wind_slash', caster.pos, 0.65);
+        }
+      } else if (slot === 'W') {
+        // Real Wind Wall that blocks enemy projectiles!
+        const center = { x: caster.pos.x + dir.x * 4.5, z: caster.pos.z + dir.z * 4.5 };
+        const perp = { x: -dir.z, z: dir.x };
+        const halfLen = 2.6 + rank * 0.45;
+        ctx.spawnWindWall({
+          team: caster.team,
+          ownerId: caster.id,
+          center,
+          a: { x: center.x - perp.x * halfLen, z: center.z - perp.z * halfLen },
+          b: { x: center.x + perp.x * halfLen, z: center.z + perp.z * halfLen },
+          facing: Math.atan2(dir.x, dir.z),
+          remaining: 3.5,
+          maxDuration: 3.5,
+        });
+        ctx.emitAudio('wind_slash', center, 0.8);
+      } else if (slot === 'E') {
+        const target = pickHostileInRange(enemies, caster.pos, targetPos, targetId, spec.range + 1.5);
+        if (!target) {
+          success = false;
+          break;
+        }
+        const dashDir = dirBetween(caster.pos, target.pos);
+        const through = resolveMapCollision(
+          { x: target.pos.x + dashDir.x * 2.5, z: target.pos.z + dashDir.z * 2.5 },
+          caster.radius,
+        );
+        caster.dashState = {
+          startPos: { ...caster.pos },
+          endPos: through,
+          elapsed: 0,
+          duration: 0.2,
+        };
+        ctx.applyDamage(caster, target, 65 + rank * 22 + ap * 0.6 + ad * 0.25, 'magic');
+        ctx.emitVfx('wind_slash', caster.pos, '#60a5fa', { endPos: through, ttl: 0.3 });
+      } else if (slot === 'R') {
+        // Prefer an airborne enemy champion, or allow casting on a close enemy champion as fallback for responsive play
+        const airborne = ctx.champions
+          .filter((c) => c.alive && c.team !== caster.team && c.effects.knockupTimer > 0 && dist(caster.pos, c.pos) <= spec.range)
+          .sort((a, b) => dist(targetPos, a.pos) - dist(targetPos, b.pos))[0];
+        const target = airborne ?? pickEnemyChampion(ctx, caster, targetPos, targetId, 8.5);
+        if (!target) {
+          success = false;
+          break;
+        }
+        const blinkDest = resolveMapCollision({ x: target.pos.x - dir.x * 1.6, z: target.pos.z - dir.z * 1.6 }, caster.radius);
+        ctx.emitVfx('flash_blink', caster.pos, '#38bdf8', { endPos: blinkDest, radius: 2.5, ttl: 0.5 });
+        caster.pos = blinkDest;
+        // Refresh full Flow shield
+        caster.effects.shield = Math.max(caster.effects.shield, 120 + caster.level * 18);
+        caster.effects.shieldTimer = 3.0;
+        for (const e of ctx.champions) {
+          if (e.alive && e.team !== caster.team && dist(target.pos, e.pos) <= 5.5) {
+            e.effects.knockupTimer = Math.max(e.effects.knockupTimer, 1.0);
+            ctx.applyDamage(caster, e, 220 + rank * 140 + ad * 1.45, 'physical');
+            ctx.emitVfx('wind_slash', caster.pos, '#7dd3fc', { endPos: e.pos, ttl: 0.6 });
+          }
+        }
+        ctx.emitAudio('ultimate', target.pos, 0.95);
+      }
+      break;
+    }
+
+    case 'zed': {
+      if (slot === 'Q') {
+        const fireShuriken = (origin: Vec2) => {
+          ctx.spawnProjectile({
+            sourceId: caster.id,
+            sourceKind: 'champion',
+            team: caster.team,
+            pos: { ...origin },
+            startPos: { ...origin },
+            dir: dirBetween(origin, targetPos),
+            speed: 32,
+            maxRange: spec.range,
+            radius: 0.95,
+            color: '#ef4444',
+            damage: 75 + rank * 35 + ad * 1.05,
+            damageType: 'physical',
+            pierceCount: -1,
+            isAutoAttack: false,
+            abilityTag: 'zed_q',
+          });
+        };
+        fireShuriken(caster.pos);
+        if (caster.effects.zedShadowTimer > 0 && caster.effects.zedShadowPos) {
+          fireShuriken(caster.effects.zedShadowPos);
+        }
+        ctx.emitAudio('wind_slash', caster.pos, 0.7);
+      } else if (slot === 'W') {
+        caster.effects.zedShadowPos = resolveMapCollision(clampedTarget, caster.radius);
+        caster.effects.zedShadowTimer = 5.0;
+        ctx.emitVfx('flash_blink', caster.pos, '#dc2626', { endPos: caster.effects.zedShadowPos, radius: 1.8, ttl: 0.45 });
+      } else if (slot === 'E') {
+        const slashAt = (origin: Vec2) => {
+          const r = spec.radius ?? 4.5;
+          for (const e of enemies) {
+            if (dist(origin, e.pos) <= r + e.radius) {
+              ctx.applyDamage(caster, e, 65 + rank * 26 + ad * 0.72, 'physical');
+              if (e.kind === 'champion') {
+                e.effects.slowTimer = Math.max(e.effects.slowTimer, 1.5);
+                e.effects.slowAmount = Math.max(e.effects.slowAmount, 0.35);
+              }
+            }
+          }
+          ctx.emitVfx('ring_burst', origin, '#ef4444', { radius: r, ttl: 0.35 });
+        };
+        slashAt(caster.pos);
+        if (caster.effects.zedShadowTimer > 0 && caster.effects.zedShadowPos) {
+          slashAt(caster.effects.zedShadowPos);
+        }
+      } else if (slot === 'R') {
+        const target = pickEnemyChampion(ctx, caster, targetPos, targetId, spec.range);
+        if (!target) {
+          success = false;
+          break;
+        }
+        // Leave shadow at cast position and blink behind target!
+        caster.effects.zedShadowPos = { ...caster.pos };
+        caster.effects.zedShadowTimer = 6.0;
+        const behind = resolveMapCollision({ x: target.pos.x + dir.x * 1.8, z: target.pos.z + dir.z * 1.8 }, caster.radius);
+        ctx.emitVfx('flash_blink', caster.pos, '#b91c1c', { endPos: behind, radius: 2.6, ttl: 0.55 });
+        caster.pos = behind;
+        target.effects.zedMarkTimer = 2.8;
+        target.effects.zedMarkSourceId = caster.id;
+        target.effects.zedMarkStoredDamage = 0;
+        ctx.applyDamage(caster, target, 90 + rank * 45 + ad * 0.6, 'physical');
+        ctx.emitVfx('ring_burst', target.pos, '#dc2626', { radius: 2.8, ttl: 0.65 });
+        ctx.emitAudio('ultimate', target.pos, 0.95);
+      }
+      break;
+    }
+
+    case 'jinx': {
+      if (slot === 'Q') {
+        caster.effects.jinxRocketMode = !caster.effects.jinxRocketMode;
+        ctx.emitVfx('ring_burst', caster.pos, caster.effects.jinxRocketMode ? '#f97316' : '#38bdf8', { radius: 2.0, ttl: 0.3 });
+      } else if (slot === 'W') {
+        ctx.spawnProjectile({
+          sourceId: caster.id,
+          sourceKind: 'champion',
+          team: caster.team,
+          pos: { ...caster.pos },
+          startPos: { ...caster.pos },
+          dir,
+          speed: 38,
+          maxRange: spec.range,
+          radius: 0.9,
+          color: '#ec4899',
+          damage: 60 + rank * 42 + ad * 1.4,
+          damageType: 'physical',
+          pierceCount: 0,
+          isAutoAttack: false,
+          abilityTag: 'jinx_w',
+        });
+      } else if (slot === 'E') {
+        const perp = { x: -dir.z, z: dir.x };
+        for (const offset of [-1.9, 0, 1.9]) {
+          const p = resolveMapCollision({ x: clampedTarget.x + perp.x * offset, z: clampedTarget.z + perp.z * offset }, 0.8);
+          ctx.spawnTrap({
+            team: caster.team,
+            ownerId: caster.id,
+            pos: p,
+            radius: 1.65,
+            remaining: 5.5,
+            armDelay: 0.45,
+            tag: 'jinx_e',
+            damage: 75 + rank * 45 + ap * 0.9,
+            color: '#facc15',
+          });
+        }
+      } else if (slot === 'R') {
+        ctx.spawnProjectile({
+          sourceId: caster.id,
+          sourceKind: 'champion',
+          team: caster.team,
+          pos: { ...caster.pos },
+          startPos: { ...caster.pos },
+          dir,
+          speed: 34,
+          maxRange: spec.range,
+          radius: 1.9,
+          color: '#f43f5e',
+          damage: 280 + rank * 145 + ad * 1.35,
+          damageType: 'physical',
+          pierceCount: 0,
+          isAutoAttack: false,
+          abilityTag: 'jinx_r',
+        });
+        ctx.emitAudio('ultimate', caster.pos, 0.95);
+      }
+      break;
+    }
+
+    case 'vayne': {
+      if (slot === 'Q') {
+        const dest = resolveMapCollision(clampPointInRange(caster.pos, targetPos, spec.range), caster.radius);
+        caster.dashState = {
+          startPos: { ...caster.pos },
+          endPos: dest,
+          elapsed: 0,
+          duration: 0.18,
+        };
+        caster.effects.vayneQBuffTimer = 5.0;
+        if (caster.effects.vayneRTimer > 0) {
+          caster.effects.vayneStealthTimer = 1.1;
+          caster.effects.speedBoostTimer = Math.max(caster.effects.speedBoostTimer, 1.1);
+          caster.effects.speedBoostAmount = Math.max(caster.effects.speedBoostAmount, 0.35);
+        }
+        ctx.emitVfx('flash_blink', caster.pos, '#c084fc', { endPos: dest, radius: 1.6, ttl: 0.3 });
+      } else if (slot === 'W') {
+        caster.effects.asBoostTimer = 3.5;
+        caster.effects.asBoostAmount = 0.25 + rank * 0.06;
+        ctx.emitVfx('ring_burst', caster.pos, '#e2e8f0', { radius: 2.2, ttl: 0.35 });
+      } else if (slot === 'E') {
+        const target = pickHostileInRange(enemies, caster.pos, targetPos, targetId, spec.range + 1.0);
+        if (!target) {
+          success = false;
+          break;
+        }
+        const pushDir = dirBetween(caster.pos, target.pos);
+        const rawEnd = { x: target.pos.x + pushDir.x * 7.2, z: target.pos.z + pushDir.z * 7.2 };
+        // Check if knockback collides with any jungle wall -> Wall Condemn Stun!
+        let hitWall = rawEnd.x < 3 || rawEnd.x > 137 || rawEnd.z < 3 || rawEnd.z > 137;
+        for (const w of WALL_OBSTACLES) {
+          if (pointToSegmentDist({ x: w.x, z: w.z }, target.pos, rawEnd) <= w.radius + target.radius + 0.5) {
+            hitWall = true;
+            break;
+          }
+        }
+        const finalPos = resolveMapCollision(rawEnd, target.radius);
+        if (target.kind === 'champion') {
+          target.dashState = { startPos: { ...target.pos }, endPos: finalPos, elapsed: 0, duration: 0.25 };
+          if (hitWall) target.effects.stunTimer = Math.max(target.effects.stunTimer, 1.5);
+        } else {
+          target.pos = finalPos;
+        }
+        const baseDmg = 60 + rank * 35 + ad * 0.55;
+        ctx.applyDamage(caster, target, hitWall ? baseDmg * 2.1 : baseDmg, 'physical');
+        ctx.emitVfx('hit_spark', finalPos, hitWall ? '#fde047' : '#a855f7', { radius: hitWall ? 3.2 : 1.8, ttl: 0.45 });
+      } else if (slot === 'R') {
+        caster.effects.vayneRTimer = 10.0;
+        caster.effects.speedBoostTimer = Math.max(caster.effects.speedBoostTimer, 3.0);
+        caster.effects.speedBoostAmount = Math.max(caster.effects.speedBoostAmount, 0.28);
+        ctx.emitVfx('ring_burst', caster.pos, '#7c3aed', { radius: 3.4, ttl: 0.65 });
+        ctx.emitAudio('ultimate', caster.pos, 0.9);
+      }
+      break;
+    }
+
+    case 'thresh': {
+      if (slot === 'Q') {
+        ctx.spawnProjectile({
+          sourceId: caster.id,
+          sourceKind: 'champion',
+          team: caster.team,
+          pos: { ...caster.pos },
+          startPos: { ...caster.pos },
+          dir,
+          speed: 30,
+          maxRange: spec.range,
+          radius: 1.05,
+          color: '#10b981',
+          damage: 90 + rank * 45 + ap * 0.85,
+          damageType: 'magic',
+          pierceCount: 0,
+          isAutoAttack: false,
+          abilityTag: 'thresh_q',
+        });
+      } else if (slot === 'W') {
+        const shieldAmt = 95 + rank * 42 + caster.effects.threshSouls * 3 + ap * 0.5;
+        for (const ally of ctx.champions) {
+          if (ally.alive && ally.team === caster.team && dist(clampedTarget, ally.pos) <= (spec.radius ?? 5.5)) {
+            ally.effects.shield = Math.max(ally.effects.shield, shieldAmt);
+            ally.effects.shieldTimer = 3.5;
+            ally.effects.speedBoostTimer = Math.max(ally.effects.speedBoostTimer, 2.0);
+            ally.effects.speedBoostAmount = Math.max(ally.effects.speedBoostAmount, 0.25);
+          }
+        }
+        ctx.emitVfx('heal_ring', clampedTarget, '#34d399', { radius: 5.5, ttl: 0.7 });
+      } else if (slot === 'E') {
+        const r = spec.radius ?? 5.8;
+        for (const e of enemies) {
+          if (dist(caster.pos, e.pos) <= r + e.radius) {
+            ctx.applyDamage(caster, e, 75 + rank * 35 + ap * 0.6, 'magic');
+            if (e.kind === 'champion') {
+              e.effects.slowTimer = Math.max(e.effects.slowTimer, 1.6);
+              e.effects.slowAmount = Math.max(e.effects.slowAmount, 0.42);
+              e.effects.knockupTimer = Math.max(e.effects.knockupTimer, 0.35);
+            }
+          }
+        }
+        ctx.emitVfx('ring_burst', caster.pos, '#6ee7b7', { radius: r, ttl: 0.42 });
+      } else if (slot === 'R') {
+        // Pentagon Spectral Box walls!
+        const r = spec.radius ?? 5.8;
+        for (let i = 0; i < 5; i++) {
+          const a = (i / 5) * Math.PI * 2;
+          const p = resolveMapCollision({ x: caster.pos.x + Math.cos(a) * r, z: caster.pos.z + Math.sin(a) * r }, 1.2);
+          ctx.spawnTrap({
+            team: caster.team,
+            ownerId: caster.id,
+            pos: p,
+            radius: 2.3,
+            remaining: 5.0,
+            armDelay: 0.15,
+            tag: 'thresh_r',
+            damage: 240 + rank * 135 + ap * 1.0,
+            color: '#10b981',
+          });
+        }
+        ctx.emitVfx('ring_burst', caster.pos, '#10b981', { radius: r, ttl: 0.85 });
+        ctx.emitAudio('ultimate', caster.pos, 0.9);
+      }
+      break;
+    }
+
+    case 'malphite': {
+      if (slot === 'Q') {
+        const target = pickHostileInRange(enemies, caster.pos, targetPos, targetId, spec.range + 1.0);
+        if (!target) {
+          success = false;
+          break;
+        }
+        ctx.spawnProjectile({
+          sourceId: caster.id,
+          sourceKind: 'champion',
+          team: caster.team,
+          pos: { ...caster.pos },
+          startPos: { ...caster.pos },
+          dir: dirBetween(caster.pos, target.pos),
+          speed: 25,
+          maxRange: 18,
+          radius: 0.9,
+          color: '#f97316',
+          homingTargetId: target.id,
+          damage: 75 + rank * 42 + ap * 0.65,
+          damageType: 'magic',
+          pierceCount: 0,
+          isAutoAttack: false,
+          abilityTag: 'malphite_q',
+        });
+        caster.effects.speedBoostTimer = Math.max(caster.effects.speedBoostTimer, 3.0);
+        caster.effects.speedBoostAmount = Math.max(caster.effects.speedBoostAmount, 0.3);
+      } else if (slot === 'W') {
+        caster.effects.malphiteWTimer = 5.0;
+        ctx.emitVfx('ring_burst', caster.pos, '#fb923c', { radius: 2.8, ttl: 0.4 });
+      } else if (slot === 'E') {
+        const r = spec.radius ?? 5.2;
+        const dmg = 70 + rank * 35 + caster.stats.armor * 0.45 + ap * 0.55;
+        for (const e of enemies) {
+          if (dist(caster.pos, e.pos) <= r + e.radius) {
+            ctx.applyDamage(caster, e, dmg, 'magic');
+            if (e.kind === 'champion') {
+              e.effects.slowTimer = Math.max(e.effects.slowTimer, 2.0);
+              e.effects.slowAmount = Math.max(e.effects.slowAmount, 0.3);
+            }
+          }
+        }
+        ctx.emitVfx('ring_burst', caster.pos, '#ea580c', { radius: r, ttl: 0.45 });
+        ctx.emitAudio('explosion', caster.pos, 0.7);
+      } else if (slot === 'R') {
+        const dest = resolveMapCollision(clampedTarget, caster.radius);
+        caster.dashState = {
+          startPos: { ...caster.pos },
+          endPos: dest,
+          elapsed: 0,
+          duration: 0.28,
+          onArrive: 'malphite_r',
+        };
+        ctx.emitAudio('ultimate', dest, 0.95);
       }
       break;
     }

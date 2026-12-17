@@ -1,4 +1,8 @@
 import * as THREE from 'three';
+import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import './ui/styles.css';
 import { AbilitySlot, CombatEntity, MatchConfig, Vec2 } from './core/types';
 import { GameEngine } from './core/gameEngine';
@@ -41,18 +45,33 @@ function startMatch(config: MatchConfig): void {
   const engine = new GameEngine(config, updateBots);
   const player = engine.getPlayer();
 
-  // 2. Three.js Renderer
+  // 2. Three.js Renderer with ACES Filmic Tone Mapping + Selective UnrealBloomPass!
   const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
   renderer.setSize(window.innerWidth, window.innerHeight);
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 1.12;
   renderer.domElement.className = 'webgl-canvas';
   container.appendChild(renderer.domElement);
 
   const rift = new RiftScene(engine);
   const entities = new EntityRenderer(rift.scene, engine, config.playerTeam);
   const camCtrl = new CameraController(window.innerWidth / Math.max(1, window.innerHeight), player.pos);
+
+  // Selective Bloom Post-Processing Pipeline (makes crystals, lasers, windwall, Baron/Dragon, VFX glow!)
+  const composer = new EffectComposer(renderer);
+  composer.addPass(new RenderPass(rift.scene, camCtrl.camera));
+  const bloomPass = new UnrealBloomPass(
+    new THREE.Vector2(window.innerWidth, window.innerHeight),
+    0.42, // strength: crisp luminous glow without washing out UI/terrain
+    0.55, // radius
+    0.72, // threshold: only bright emissive crystals, spells, and VFX bloom!
+  );
+  composer.addPass(bloomPass);
+  composer.addPass(new OutputPass());
+  let bloomEnabled = true;
 
   // 3. UI HUD & Interactive Minimap
   const hud = new GameHud(container, engine, {
@@ -76,8 +95,12 @@ function startMatch(config: MatchConfig): void {
       hud.setCameraLocked(camCtrl.locked);
     },
     onToggleMute: () => {
-      sound.muted = !sound.muted;
+      sound.setMuted(!sound.muted);
       hud.setMuted(sound.muted);
+    },
+    onToggleBloom: () => {
+      bloomEnabled = !bloomEnabled;
+      hud.setBloomEnabled(bloomEnabled);
     },
     onPlayAgain: () => showChampionSelect(),
   });
@@ -102,7 +125,7 @@ function startMatch(config: MatchConfig): void {
     const p = engine.getPlayer();
     const candidates = engine.getHostileTargets(p.team, true);
     let best: CombatEntity | null = null;
-    let bestD = 3.2; // generous click radius
+    let bestD = 3.2;
     for (const c of candidates) {
       if (c.kind !== 'turret' && c.kind !== 'inhibitor' && c.kind !== 'nexus' && !engine.fog.isVisibleTo(c.pos, p.team)) {
         continue;
@@ -133,6 +156,7 @@ function startMatch(config: MatchConfig): void {
     if (e.button === 0 && attackMoveMode) {
       attackMoveMode = false;
       renderer.domElement.style.cursor = 'default';
+      entities.setRangeIndicator(null, 0);
       const hovered = pickHostileAt(worldPos);
       if (hovered) engine.issueAttackTarget(p, hovered.id, true);
       else engine.issueAttackMove(p, worldPos, true);
@@ -142,6 +166,7 @@ function startMatch(config: MatchConfig): void {
     if (e.button === 2) {
       attackMoveMode = false;
       renderer.domElement.style.cursor = 'default';
+      entities.setRangeIndicator(null, 0);
       const hovered = pickHostileAt(worldPos);
       if (hovered) {
         engine.issueAttackTarget(p, hovered.id, true);
@@ -173,6 +198,7 @@ function startMatch(config: MatchConfig): void {
       if (hud.shopOpen) hud.toggleShop();
       attackMoveMode = false;
       renderer.domElement.style.cursor = 'default';
+      entities.setRangeIndicator(null, 0);
       return;
     }
     if (key === ' ') {
@@ -188,7 +214,6 @@ function startMatch(config: MatchConfig): void {
 
     if (hud.shopOpen) return;
 
-    // Ctrl + Q/W/E/R quick level-up
     if (e.ctrlKey && (key === 'q' || key === 'w' || key === 'e' || key === 'r')) {
       e.preventDefault();
       engine.levelUpAbility(p, key.toUpperCase() as AbilitySlot);
@@ -214,6 +239,7 @@ function startMatch(config: MatchConfig): void {
     } else if (key === 'a') {
       attackMoveMode = true;
       renderer.domElement.style.cursor = 'crosshair';
+      entities.setRangeIndicator(p.pos, p.stats.attackRange, '#38bdf8');
     }
   };
 
@@ -227,8 +253,12 @@ function startMatch(config: MatchConfig): void {
   };
 
   const onResize = () => {
-    renderer.setSize(window.innerWidth, window.innerHeight);
-    camCtrl.onResize(window.innerWidth, window.innerHeight);
+    const w = window.innerWidth;
+    const h = Math.max(1, window.innerHeight);
+    renderer.setSize(w, h);
+    composer.setSize(w, h);
+    bloomPass.setSize(w, h);
+    camCtrl.onResize(w, h);
   };
 
   renderer.domElement.addEventListener('contextmenu', onContextMenu);
@@ -249,15 +279,25 @@ function startMatch(config: MatchConfig): void {
 
     engine.step(dt);
 
-    // Drain audio queue
     if (engine.audioQueue.length > 0) {
       sound.playBatch(engine.audioQueue.splice(0), camCtrl.target);
     }
 
-    camCtrl.update(engine.getPlayer().pos, dt);
+    const curPlayer = engine.getPlayer();
+    if (attackMoveMode && curPlayer.alive) {
+      entities.setRangeIndicator(curPlayer.pos, curPlayer.stats.attackRange, '#38bdf8');
+    }
+
+    camCtrl.update(curPlayer.pos, dt);
     rift.update(engine, config.playerTeam, dt);
     entities.update(engine, config.playerTeam, dt);
-    renderer.render(rift.scene, camCtrl.camera);
+
+    if (bloomEnabled) {
+      composer.render();
+    } else {
+      renderer.render(rift.scene, camCtrl.camera);
+    }
+
     minimap.render(engine, camCtrl, config.playerTeam);
     hud.update();
 
@@ -274,6 +314,7 @@ function startMatch(config: MatchConfig): void {
     window.removeEventListener('keydown', onKeyDown);
     window.removeEventListener('keyup', onKeyUp);
     window.removeEventListener('resize', onResize);
+    composer.dispose();
     renderer.dispose();
   };
 }

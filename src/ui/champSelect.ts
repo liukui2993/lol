@@ -10,32 +10,55 @@ const ROLE_LABELS: Record<Role, string> = {
 };
 
 export function renderChampionSelect(root: HTMLElement, onStartMatch: (cfg: MatchConfig) => void): void {
-  let selectedChampId = 'garen';
-  let selectedRole: Role = 'top';
+  let selectedChampId = 'yasuo';
+  let selectedRole: Role = 'mid';
   let selectedTeam: Team = 'blue';
   let spellF: SummonerSpellId = 'ignite';
   let difficulty: 'normal' | 'hard' = 'normal';
+  let roleFilter: 'all' | Role = 'all';
 
   const draw = () => {
     const champ = CHAMPIONS_BY_ID[selectedChampId];
+    const filteredChamps = roleFilter === 'all' ? CHAMPIONS : CHAMPIONS.filter((c) => c.role === roleFilter);
+
     root.innerHTML = `
       <div class="cs-screen">
         <div class="cs-header">
           <div>
-            <div class="cs-title">LEAGUE OF LEGENDS · 单机 5v5 峡谷复刻版</div>
-            <div class="cs-subtitle">选择你的英雄与分路，其余 9 名英雄将由 5v5 AI 自动补齐位置并实时对战</div>
+            <div class="cs-title">LEAGUE OF LEGENDS · 3D 高精模型 5v5 单机峡谷</div>
+            <div class="cs-subtitle">16 位全位置英雄（高精度 .glb 3D 建模 + Bloom 辉光 + GLSL 流动河道 + 9 AI 自主对战）</div>
           </div>
           <div style="font-size:12px;color:#94a3b8;text-align:right;">
-            右键移动/普攻 · QWER 技能 · DF 召唤师技能 · B 回城 · P 商店 · Y 锁视角 · Tab 战绩板
+            右键移动/普攻 · A+左键走A · QWER 技能 · DF 召唤师技能 · B 回城 · P 商店 · Y 锁视角 · Tab 战绩
           </div>
         </div>
 
         <div class="cs-main">
           <div class="cs-grid-panel">
-            <div style="font-weight:700;color:#fde047;letter-spacing:1px;">选择英雄（10 位全位置英雄）</div>
-            <div class="cs-champ-grid">
-              ${CHAMPIONS.map(
-                (c) => `
+            <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
+              <div style="font-weight:700;color:#fde047;letter-spacing:1px;">选择英雄（共 ${CHAMPIONS.length} 位）</div>
+              <div class="cs-btn-group">
+                ${(
+                  [
+                    ['all', '全部'],
+                    ['top', '上单'],
+                    ['jungle', '打野'],
+                    ['mid', '中单'],
+                    ['adc', '射手'],
+                    ['support', '辅助'],
+                  ] as const
+                )
+                  .map(
+                    ([r, label]) =>
+                      `<button class="hex-btn ${roleFilter === r ? 'active' : ''}" data-rfilter="${r}" style="padding:4px 9px;font-size:12px;">${label}</button>`,
+                  )
+                  .join('')}
+              </div>
+            </div>
+            <div class="cs-champ-grid" style="grid-template-columns:repeat(4,minmax(0,1fr));max-height:365px;overflow-y:auto;padding-right:4px;">
+              ${filteredChamps
+                .map(
+                  (c) => `
                 <div class="cs-champ-card ${c.id === selectedChampId ? 'selected' : ''}" data-champ="${c.id}">
                   <div class="cs-avatar" style="background:radial-gradient(circle, ${c.accentColor}, ${c.primaryColor});">
                     ${c.abilities.R.icon}
@@ -44,7 +67,8 @@ export function renderChampionSelect(root: HTMLElement, onStartMatch: (cfg: Matc
                   <div class="cs-champ-role">${ROLE_LABELS[c.role]}</div>
                 </div>
               `,
-              ).join('')}
+                )
+                .join('')}
             </div>
 
             <div class="cs-options-row">
@@ -83,7 +107,7 @@ export function renderChampionSelect(root: HTMLElement, onStartMatch: (cfg: Matc
                 <div style="font-size:22px;font-weight:800;color:#fde047;">${champ.cnName} · ${champ.title}</div>
                 <div style="font-size:13px;color:#94a3b8;">
                   ${ROLE_LABELS[champ.role]} · ${champ.attackType === 'melee' ? '近战' : '远程'} ·
-                  基础生命 ${champ.baseStats.maxHp} · 攻击 ${champ.baseStats.ad} · 射程 ${Math.round(champ.baseStats.attackRange * 55)}
+                  生命 ${champ.baseStats.maxHp} · 攻击 ${champ.baseStats.ad} · 射程 ${Math.round(champ.baseStats.attackRange * 55)}
                 </div>
               </div>
             </div>
@@ -118,6 +142,12 @@ export function renderChampionSelect(root: HTMLElement, onStartMatch: (cfg: Matc
       </div>
     `;
 
+    root.querySelectorAll<HTMLElement>('[data-rfilter]').forEach((el) => {
+      el.onclick = () => {
+        roleFilter = el.dataset.rfilter as typeof roleFilter;
+        draw();
+      };
+    });
     root.querySelectorAll<HTMLElement>('[data-champ]').forEach((el) => {
       el.onclick = () => {
         selectedChampId = el.dataset.champ!;

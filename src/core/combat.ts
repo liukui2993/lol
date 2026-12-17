@@ -45,6 +45,24 @@ export function createDefaultEffects(): StatusEffects {
     leeQTargetId: null,
     ahriRCharges: 0,
     ahriRWindowTimer: 0,
+    yasuoQStacks: 0,
+    yasuoQTimer: 0,
+    yasuoFlow: 0,
+    zedShadowPos: null,
+    zedShadowTimer: 0,
+    zedMarkTimer: 0,
+    zedMarkSourceId: null,
+    zedMarkStoredDamage: 0,
+    jinxRocketMode: false,
+    vayneQBuffTimer: 0,
+    vayneRTimer: 0,
+    vayneStealthTimer: 0,
+    vayneWTargetId: null,
+    vayneWStacks: 0,
+    threshQMarkTimer: 0,
+    threshQTargetId: null,
+    threshSouls: 0,
+    malphiteWTimer: 0,
     baronBuffTimer: 0,
     dragonStacks: 0,
     blueBuffTimer: 0,
@@ -111,12 +129,35 @@ export function recomputeChampionStats(champ: ChampionEntity): CombatStats {
     if (st.abilityHaste) s.abilityHaste += st.abilityHaste;
   }
 
+  // Champion-specific stat passives & modes
+  const e = champ.effects;
+  if (champ.defId === 'yasuo') {
+    s.critChance *= 2.0; // Way of the Wanderer doubles crit chance!
+  }
+  if (champ.defId === 'jinx') {
+    if (e.jinxRocketMode) {
+      s.attackRange += 2.4;
+      s.attackSpeed *= 0.88;
+    } else {
+      s.attackSpeed *= 1.18;
+    }
+  }
+  if (champ.defId === 'vayne' && e.vayneRTimer > 0) {
+    s.ad += 30 + champ.abilityRanks.R * 15;
+  }
+  if (champ.defId === 'thresh' && e.threshSouls > 0) {
+    s.armor += e.threshSouls * 2;
+    s.ap += e.threshSouls * 2;
+  }
+  if (champ.defId === 'malphite' && e.malphiteWTimer > 0) {
+    s.armor *= 1.3;
+  }
+
   if (hasRabadon) {
     s.ap = Math.round(s.ap * 1.3);
   }
 
   // Buffs (Dragon / Baron / Blue / Red / Ability self-buffs)
-  const e = champ.effects;
   if (e.dragonStacks > 0) {
     const mult = 1 + 0.06 * e.dragonStacks;
     s.ad *= mult;

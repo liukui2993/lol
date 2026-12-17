@@ -18,10 +18,12 @@ import {
   Role,
   SummonerSpellId,
   Team,
+  TrapEntity,
   TurretEntity,
   Vec2,
   VfxEvent,
   WardEntity,
+  WindWallEntity,
 } from './types';
 import { CHAMPIONS_BY_ID, ROLE_PAIRS } from './champions';
 import { ITEMS_BY_ID } from './items';
@@ -49,7 +51,7 @@ import {
   steerAroundWalls,
 } from './mapData';
 import { FogOfWar, VisionSource } from './fogOfWar';
-import { angleBetween, dirBetween, dist, lerpVec2 } from './math';
+import { angleBetween, dirBetween, dist, lerpVec2, pointToSegmentDist } from './math';
 import { AbilityContext, applyBleed, castChampionAbility, castSummonerSpell } from './abilities';
 
 const ALL_ROLES: Role[] = ['top', 'jungle', 'mid', 'adc', 'support'];
@@ -70,6 +72,8 @@ export class GameEngine {
   nexuses: NexusEntity[] = [];
   monsters: MonsterEntity[] = [];
   wards: WardEntity[] = [];
+  windWalls: WindWallEntity[] = [];
+  traps: TrapEntity[] = [];
   projectiles: ProjectileEntity[] = [];
   groundZones: GroundZoneEntity[] = [];
 
@@ -368,6 +372,7 @@ export class GameEngine {
     this.updateMonsters(clampedDt);
     this.updateProjectiles(clampedDt);
     this.updateGroundZones(clampedDt);
+    this.updateWindWallsAndTraps(clampedDt);
     this.updateWards(clampedDt);
 
     // 5. Periodic Fog of War refresh (10 Hz is super fast and responsive)
@@ -537,6 +542,20 @@ export class GameEngine {
               this.applyDamage(c, tgt, 80 + c.abilityRanks.Q * 35 + c.stats.ad * 0.9 + missing * 0.1, 'physical');
               this.emitVfx('hit_spark', tgt.pos, '#38bdf8', { radius: 2.5, ttl: 0.35 });
             }
+          } else if (onArrive === 'malphite_r') {
+            const enemies = this.getHostileTargets(c.team, false);
+            const r = 5.6;
+            const dmg = 230 + c.abilityRanks.R * 125 + c.stats.ap * 0.9;
+            for (const e of enemies) {
+              if (dist(c.pos, e.pos) <= r + e.radius) {
+                this.applyDamage(c, e, dmg, 'magic');
+                if (e.kind === 'champion') {
+                  e.effects.knockupTimer = Math.max(e.effects.knockupTimer, 1.5);
+                }
+              }
+            }
+            this.emitVfx('explosion', c.pos, '#f97316', { radius: r, ttl: 0.8 });
+            this.emitAudio('explosion', c.pos, 0.95);
           }
         }
         continue;
@@ -619,10 +638,58 @@ export class GameEngine {
       e.ahriRWindowTimer = Math.max(0, e.ahriRWindowTimer - dt);
       if (e.ahriRWindowTimer <= 0) e.ahriRCharges = 0;
     }
+    if (e.yasuoQTimer > 0) {
+      e.yasuoQTimer = Math.max(0, e.yasuoQTimer - dt);
+      if (e.yasuoQTimer <= 0) e.yasuoQStacks = 0;
+    }
+    if (e.zedShadowTimer > 0) {
+      e.zedShadowTimer = Math.max(0, e.zedShadowTimer - dt);
+      if (e.zedShadowTimer <= 0) e.zedShadowPos = null;
+    }
+    if (e.zedMarkTimer > 0) {
+      e.zedMarkTimer = Math.max(0, e.zedMarkTimer - dt);
+      if (e.zedMarkTimer <= 0 && e.zedMarkSourceId) {
+        const zed = this.champions.find((ch) => ch.id === e.zedMarkSourceId);
+        const stored = e.zedMarkStoredDamage;
+        e.zedMarkSourceId = null;
+        e.zedMarkStoredDamage = 0;
+        if (zed && c.alive) {
+          const popDmg = zed.stats.ad + stored * (0.35 + zed.abilityRanks.R * 0.1);
+          this.applyDamage(zed, c, popDmg, 'physical');
+          this.emitVfx('explosion', c.pos, '#dc2626', { radius: 3.0, ttl: 0.65 });
+          this.emitAudio('explosion', c.pos, 0.85);
+        }
+      }
+    }
+    if (e.vayneQBuffTimer > 0) e.vayneQBuffTimer = Math.max(0, e.vayneQBuffTimer - dt);
+    if (e.vayneRTimer > 0) e.vayneRTimer = Math.max(0, e.vayneRTimer - dt);
+    if (e.vayneStealthTimer > 0) e.vayneStealthTimer = Math.max(0, e.vayneStealthTimer - dt);
+    if (e.threshQMarkTimer > 0) {
+      e.threshQMarkTimer = Math.max(0, e.threshQMarkTimer - dt);
+      if (e.threshQMarkTimer <= 0) e.threshQTargetId = null;
+    }
+    if (e.malphiteWTimer > 0) e.malphiteWTimer = Math.max(0, e.malphiteWTimer - dt);
     if (e.baronBuffTimer > 0) e.baronBuffTimer = Math.max(0, e.baronBuffTimer - dt);
     if (e.blueBuffTimer > 0) e.blueBuffTimer = Math.max(0, e.blueBuffTimer - dt);
     if (e.redBuffTimer > 0) e.redBuffTimer = Math.max(0, e.redBuffTimer - dt);
     if (e.gaCooldown > 0) e.gaCooldown = Math.max(0, e.gaCooldown - dt);
+
+    // Malphite Granite Shield passive: 12% max HP shield after 7s out of combat
+    if (c.defId === 'malphite' && this.time - c.lastCombatTime >= 7.0 && e.shield < c.stats.maxHp * 0.12) {
+      e.shield = c.stats.maxHp * 0.12;
+      e.shieldTimer = 10.0;
+    }
+
+    // Vayne Night Hunter passive: bonus move speed near enemy champions
+    if (c.defId === 'vayne') {
+      const nearEnemy = this.champions.some(
+        (en) => en.alive && en.team !== c.team && dist(c.pos, en.pos) <= 18,
+      );
+      if (nearEnemy) {
+        e.speedBoostTimer = Math.max(e.speedBoostTimer, 0.25);
+        e.speedBoostAmount = Math.max(e.speedBoostAmount, 0.18);
+      }
+    }
 
     // Soraka passive: speed boost when near low-HP ally
     if (c.defId === 'soraka') {
@@ -840,8 +907,63 @@ export class GameEngine {
     if (attacker.defId === 'ashe' && target.kind === 'champion' && target.effects.slowTimer > 0) {
       dmg *= 1.15;
     }
+    if (attacker.defId === 'vayne' && attacker.effects.vayneQBuffTimer > 0) {
+      attacker.effects.vayneQBuffTimer = 0;
+      dmg *= 1.55 + attacker.abilityRanks.Q * 0.08;
+    }
+    if (attacker.defId === 'jinx' && attacker.effects.jinxRocketMode) {
+      dmg *= 1.12;
+    }
 
     const dealt = this.applyDamage(attacker, target, dmg, 'physical', true);
+
+    // Jinx Fishbones rocket AoE splash!
+    if (attacker.defId === 'jinx' && attacker.effects.jinxRocketMode) {
+      const splashTargets = this.getHostileTargets(attacker.team, false);
+      for (const st of splashTargets) {
+        if (st.id !== target.id && dist(target.pos, st.pos) <= 3.6 + st.radius) {
+          this.applyDamage(attacker, st, dmg * 0.8, 'physical', false);
+        }
+      }
+      this.emitVfx('explosion', target.pos, '#f97316', { radius: 3.4, ttl: 0.35 });
+    }
+
+    // Malphite W molten cleave
+    if (attacker.defId === 'malphite' && attacker.effects.malphiteWTimer > 0) {
+      const cleaveTargets = this.getHostileTargets(attacker.team, false);
+      for (const ct of cleaveTargets) {
+        if (ct.id !== target.id && dist(target.pos, ct.pos) <= 3.8 + ct.radius) {
+          this.applyDamage(attacker, ct, 30 + attacker.stats.armor * 0.28, 'physical', false);
+        }
+      }
+      this.emitVfx('ring_burst', target.pos, '#fb923c', { radius: 3.2, ttl: 0.3 });
+    }
+
+    // Vayne W Silver Bolts 3-hit max-HP true damage!
+    if (attacker.defId === 'vayne' && target.alive && (target.kind === 'champion' || target.kind === 'monster' || target.kind === 'minion')) {
+      if (attacker.effects.vayneWTargetId === target.id) {
+        attacker.effects.vayneWStacks += 1;
+      } else {
+        attacker.effects.vayneWTargetId = target.id;
+        attacker.effects.vayneWStacks = 1;
+      }
+      if (attacker.effects.vayneWStacks >= 3) {
+        attacker.effects.vayneWStacks = 0;
+        const maxHp = target.kind === 'champion' ? target.stats.maxHp : target.maxHp;
+        const pct = 0.065 + Math.max(1, attacker.abilityRanks.W) * 0.014;
+        this.applyDamage(attacker, target, Math.max(55, maxHp * pct), 'true');
+        this.emitVfx('ring_burst', target.pos, '#e2e8f0', { radius: 2.3, ttl: 0.38 });
+      }
+    }
+
+    // Zed Contempt for the Weak passive (<50% HP)
+    if (attacker.defId === 'zed' && target.alive && (target.kind === 'champion' || target.kind === 'monster')) {
+      const maxHp = target.kind === 'champion' ? target.stats.maxHp : target.maxHp;
+      if (target.hp / maxHp < 0.5) {
+        this.applyDamage(attacker, target, maxHp * 0.08, 'magic');
+        this.emitVfx('hit_spark', target.pos, '#ef4444', { radius: 2.0, ttl: 0.3 });
+      }
+    }
 
     // Lifesteal
     if (attacker.stats.lifesteal > 0 && dealt > 0) {
@@ -1167,6 +1289,20 @@ export class GameEngine {
         continue;
       }
 
+      // Yasuo Wind Wall intercepts enemy non-turret projectiles!
+      if (p.sourceKind !== 'turret') {
+        let blocked = false;
+        for (const wall of this.windWalls) {
+          if (wall.team !== p.team && pointToSegmentDist(p.pos, wall.a, wall.b) <= p.radius + 1.0) {
+            p.alive = false;
+            this.emitVfx('hit_spark', p.pos, '#7dd3fc', { radius: 1.8, ttl: 0.3 });
+            blocked = true;
+            break;
+          }
+        }
+        if (blocked) continue;
+      }
+
       // Returning Ahri Q homes back to Ahri
       if (p.returning) {
         const owner = this.champions.find((c) => c.id === p.sourceId);
@@ -1184,7 +1320,7 @@ export class GameEngine {
         continue;
       }
 
-      // Homing projectile (auto-attacks, turret shots, Ahri W/R, Ezreal E)
+      // Homing projectile (auto-attacks, turret shots, Ahri W/R, Ezreal E, Malphite Q)
       if (p.homingTargetId) {
         const tgt = this.findEntityById(p.homingTargetId);
         if (!tgt || !tgt.alive) {
@@ -1196,6 +1332,10 @@ export class GameEngine {
         const d = dist(p.pos, tgt.pos);
         if (d <= step + tgt.radius) {
           this.resolveHomingHit(p, tgt);
+          if (p.abilityTag === 'malphite_q' && tgt.kind === 'champion') {
+            tgt.effects.slowTimer = Math.max(tgt.effects.slowTimer, 3.0);
+            tgt.effects.slowAmount = Math.max(tgt.effects.slowAmount, 0.3);
+          }
           p.alive = false;
         } else {
           p.pos = { x: p.pos.x + p.dir.x * step, z: p.pos.z + p.dir.z * step };
@@ -1246,8 +1386,8 @@ export class GameEngine {
     const enemies = this.getHostileTargets(p.team, false);
     for (const e of enemies) {
       if (!e.alive || p.hitIds.includes(e.id)) continue;
-      // Ezreal W & Ashe R only hit enemy champions
-      if ((p.abilityTag === 'ezreal_w' || p.abilityTag === 'ashe_r') && e.kind !== 'champion') continue;
+      // Ezreal W, Ashe R & Jinx R only hit enemy champions
+      if ((p.abilityTag === 'ezreal_w' || p.abilityTag === 'ashe_r' || p.abilityTag === 'jinx_r') && e.kind !== 'champion') continue;
       if (dist(p.pos, e.pos) <= p.radius + e.radius) {
         p.hitIds.push(e.id);
         this.applySkillshotEffect(attacker, p, e);
@@ -1343,6 +1483,51 @@ export class GameEngine {
         this.emitVfx('hook_chain', attacker.pos, '#facc15', { endPos: { ...target.pos }, ttl: 0.45 });
         break;
       }
+      case 'thresh_q': {
+        attacker.effects.threshQMarkTimer = 2.5;
+        attacker.effects.threshQTargetId = target.id;
+        const tugDir = dirBetween(target.pos, attacker.pos);
+        const tugDest = resolveMapCollision(
+          { x: target.pos.x + tugDir.x * 3.5, z: target.pos.z + tugDir.z * 3.5 },
+          target.radius,
+        );
+        if (target.kind === 'champion') {
+          target.dashState = { startPos: { ...target.pos }, endPos: tugDest, elapsed: 0, duration: 0.3 };
+          target.effects.stunTimer = Math.max(target.effects.stunTimer, 1.4);
+        }
+        this.emitVfx('hook_chain', attacker.pos, '#10b981', { endPos: { ...target.pos }, ttl: 0.55 });
+        break;
+      }
+      case 'yasuo_q3': {
+        if (target.kind === 'champion') {
+          target.effects.knockupTimer = Math.max(target.effects.knockupTimer, 1.15);
+          this.emitVfx('ring_burst', target.pos, '#7dd3fc', { radius: 2.6, ttl: 0.45 });
+        }
+        break;
+      }
+      case 'jinx_w': {
+        if (target.kind === 'champion') {
+          target.effects.slowTimer = Math.max(target.effects.slowTimer, 2.0);
+          target.effects.slowAmount = Math.max(target.effects.slowAmount, 0.5);
+        }
+        break;
+      }
+      case 'jinx_r': {
+        const blastR = 5.5;
+        const nearby = this.getHostileTargets(attacker.team, false);
+        for (const e of nearby) {
+          if (e.id !== target.id && dist(target.pos, e.pos) <= blastR + e.radius) {
+            this.applyDamage(attacker, e, p.damage * 0.75, 'physical');
+          }
+        }
+        if (target.kind === 'champion') {
+          const missing = Math.max(0, target.stats.maxHp - target.hp);
+          this.applyDamage(attacker, target, missing * 0.25, 'physical');
+        }
+        this.emitVfx('explosion', target.pos, '#f43f5e', { radius: blastR, ttl: 0.75 });
+        this.emitAudio('explosion', target.pos, 0.95);
+        break;
+      }
       case 'ashe_w': {
         if (target.kind === 'champion') {
           target.effects.slowTimer = Math.max(target.effects.slowTimer, 2.0);
@@ -1356,6 +1541,43 @@ export class GameEngine {
           this.emitVfx('ring_burst', target.pos, '#0ea5e9', { radius: 4.0, ttl: 0.65 });
         }
         break;
+      }
+    }
+  }
+
+  private updateWindWallsAndTraps(dt: number): void {
+    for (let i = this.windWalls.length - 1; i >= 0; i--) {
+      this.windWalls[i].remaining -= dt;
+      if (this.windWalls[i].remaining <= 0) this.windWalls.splice(i, 1);
+    }
+
+    for (let i = this.traps.length - 1; i >= 0; i--) {
+      const tr = this.traps[i];
+      tr.remaining -= dt;
+      if (tr.armDelay > 0) tr.armDelay = Math.max(0, tr.armDelay - dt);
+      if (tr.remaining <= 0 || tr.triggered) {
+        this.traps.splice(i, 1);
+        continue;
+      }
+      if (tr.armDelay > 0) continue;
+
+      const owner = this.champions.find((c) => c.id === tr.ownerId);
+      for (const enemy of this.champions) {
+        if (!enemy.alive || enemy.team === tr.team) continue;
+        if (dist(tr.pos, enemy.pos) <= tr.radius + enemy.radius) {
+          tr.triggered = true;
+          if (owner) this.applyDamage(owner, enemy, tr.damage, 'magic');
+          if (tr.tag === 'jinx_e') {
+            enemy.effects.rootTimer = Math.max(enemy.effects.rootTimer, 1.5);
+            this.emitVfx('explosion', tr.pos, '#facc15', { radius: 2.6, ttl: 0.45 });
+            this.emitAudio('explosion', tr.pos, 0.7);
+          } else if (tr.tag === 'thresh_r') {
+            enemy.effects.slowTimer = Math.max(enemy.effects.slowTimer, 2.2);
+            enemy.effects.slowAmount = Math.max(enemy.effects.slowAmount, 0.85);
+            this.emitVfx('ring_burst', tr.pos, '#10b981', { radius: 3.0, ttl: 0.5 });
+          }
+          break;
+        }
       }
     }
   }
@@ -1490,6 +1712,9 @@ export class GameEngine {
         target.stats.mr,
         target.effects.damageReduction,
       );
+      if (target.effects.zedMarkTimer > 0 && target.effects.zedMarkSourceId === attacker.id) {
+        target.effects.zedMarkStoredDamage += finalDmg;
+      }
       this.dealRawHpDamageToChampion(target, finalDmg, attacker);
       if (attacker.isPlayer || target.isPlayer) {
         this.emitVfx('damage_number', target.pos, damageType === 'true' ? '#ffffff' : damageType === 'magic' ? '#60a5fa' : '#f97316', {
@@ -1647,12 +1872,24 @@ export class GameEngine {
       if (killer.defId === 'ahri') this.healChampion(killer, 95 + killer.level * 12);
 
       // Assists
+      const triggerJinxExcited = (c: ChampionEntity) => {
+        if (c.defId === 'jinx') {
+          c.effects.speedBoostTimer = Math.max(c.effects.speedBoostTimer, 5.0);
+          c.effects.speedBoostAmount = Math.max(c.effects.speedBoostAmount, 0.55);
+          c.effects.asBoostTimer = Math.max(c.effects.asBoostTimer, 5.0);
+          c.effects.asBoostAmount = Math.max(c.effects.asBoostAmount, 0.55);
+          this.emitVfx('ring_burst', c.pos, '#ec4899', { radius: 2.8, ttl: 0.5 });
+        }
+      };
+      triggerJinxExcited(killer);
+
       for (const [id, t] of Object.entries(victim.damageContributors)) {
         if (id !== killer.id && this.time - t <= 12) {
           const assister = this.champions.find((c) => c.id === id);
           if (assister && assister.team === killer.team) {
             assister.assists += 1;
             assister.gold += 150;
+            triggerJinxExcited(assister);
           }
         }
       }
@@ -1668,10 +1905,13 @@ export class GameEngine {
       if (this.killFeed.length > 6) this.killFeed.pop();
 
       const multiText = getMultiKillText(killer.multiKillCount);
+      let spoken: string | undefined;
       if (isFirstBlood) {
         this.pushAnnouncement('FIRST BLOOD! 一血！', `${killer.cnName} 击杀了 ${victim.cnName}`, '#ef4444', 4.0);
+        spoken = 'First Blood';
       } else if (multiText) {
         this.pushAnnouncement(multiText, `${killer.cnName} 势不可挡！`, '#f59e0b', 3.8);
+        spoken = multiText.split('!')[0];
       } else if (killer.isPlayer || victim.isPlayer) {
         this.pushAnnouncement(
           killer.isPlayer ? `击杀 ${victim.cnName}！(+${bounty}g)` : `你被 ${killer.cnName} 击杀`,
@@ -1680,7 +1920,7 @@ export class GameEngine {
           2.8,
         );
       }
-      this.emitAudio('kill', victim.pos, killer.isPlayer || victim.isPlayer ? 0.85 : 0.45);
+      this.emitAudio('kill', victim.pos, killer.isPlayer || victim.isPlayer ? 0.85 : 0.45, spoken);
     }
 
     victim.damageContributors = {};
@@ -1858,6 +2098,10 @@ export class GameEngine {
     if (nearby.length === 0) return;
     const share = nearby.length === 1 ? totalXp : (totalXp * 1.25) / nearby.length;
     for (const c of nearby) {
+      // Thresh passive: absorb fallen souls for permanent Armor + AP
+      if (c.defId === 'thresh') {
+        c.effects.threshSouls += 1;
+      }
       const leveled = grantXp(c, share);
       if (leveled) {
         this.emitVfx('level_up', c.pos, '#facc15', { radius: 2.8, ttl: 0.9 });
@@ -1885,6 +2129,14 @@ export class GameEngine {
     });
   }
 
+  spawnWindWall(wall: Omit<WindWallEntity, 'id'>): void {
+    this.windWalls.push({ ...wall, id: `ww_${this.nextId++}` });
+  }
+
+  spawnTrap(trap: Omit<TrapEntity, 'id' | 'triggered'>): void {
+    this.traps.push({ ...trap, id: `trap_${this.nextId++}`, triggered: false });
+  }
+
   emitVfx(
     type: VfxEvent['type'],
     pos: Vec2,
@@ -1905,8 +2157,8 @@ export class GameEngine {
     });
   }
 
-  emitAudio(type: AudioEvent['type'], pos?: Vec2, volume = 0.6): void {
-    this.audioQueue.push({ type, pos: pos ? { ...pos } : undefined, volume });
+  emitAudio(type: AudioEvent['type'], pos?: Vec2, volume = 0.6, announceText?: string): void {
+    this.audioQueue.push({ type, pos: pos ? { ...pos } : undefined, volume, announceText });
     if (this.audioQueue.length > 24) this.audioQueue.shift();
   }
 
@@ -1925,6 +2177,8 @@ export class GameEngine {
       healChampion: (t, amt) => this.healChampion(t, amt),
       spawnProjectile: (p) => this.spawnProjectile(p),
       spawnGroundZone: (z) => this.spawnGroundZone(z),
+      spawnWindWall: (w) => this.spawnWindWall(w),
+      spawnTrap: (tr) => this.spawnTrap(tr),
       placeWard: (o, pos, r, d) => this.placeWard(o, pos, r, d),
       emitVfx: (t, pos, col, opts) => this.emitVfx(t, pos, col, opts),
       emitAudio: (t, pos, vol) => this.emitAudio(t, pos, vol),

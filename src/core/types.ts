@@ -19,11 +19,11 @@ export interface CombatStats {
   ap: number;
   armor: number;
   mr: number;
-  attackSpeed: number; // attacks per second
+  attackSpeed: number;
   attackRange: number;
-  moveSpeed: number; // world units per second
-  critChance: number; // 0..1
-  lifesteal: number; // 0..1
+  moveSpeed: number;
+  critChance: number;
+  lifesteal: number;
   abilityHaste: number;
 }
 
@@ -32,7 +32,7 @@ export interface AbilitySpec {
   name: string;
   cnName: string;
   description: string;
-  cooldown: number[]; // per rank (5 ranks for Q/W/E, 3 ranks for R)
+  cooldown: number[];
   manaCost: number[];
   range: number;
   radius?: number;
@@ -55,7 +55,23 @@ export interface ChampionDefinition {
   primaryColor: string;
   secondaryColor: string;
   accentColor: string;
-  weaponType: 'greatsword' | 'axe' | 'fists' | 'bandages' | 'orb' | 'staff' | 'gauntlet' | 'bow' | 'steamfist' | 'crescent';
+  weaponType:
+    | 'greatsword'
+    | 'axe'
+    | 'fists'
+    | 'bandages'
+    | 'orb'
+    | 'staff'
+    | 'gauntlet'
+    | 'bow'
+    | 'steamfist'
+    | 'crescent'
+    | 'katana'
+    | 'shadowblades'
+    | 'rocketlauncher'
+    | 'crossbow'
+    | 'scythe'
+    | 'rockfists';
   passiveName: string;
   passiveDesc: string;
   baseStats: CombatStats;
@@ -95,14 +111,14 @@ export interface StatusEffects {
   charmTargetId: string | null;
   knockupTimer: number;
   slowTimer: number;
-  slowAmount: number; // 0..0.85
+  slowAmount: number;
   speedBoostTimer: number;
-  speedBoostAmount: number; // 0..1.0
+  speedBoostAmount: number;
   asBoostTimer: number;
   asBoostAmount: number;
   shield: number;
   shieldTimer: number;
-  damageReduction: number; // 0..0.5
+  damageReduction: number;
   damageReductionTimer: number;
   garenQBuffTimer: number;
   garenETimer: number;
@@ -120,6 +136,26 @@ export interface StatusEffects {
   leeQTargetId: string | null;
   ahriRCharges: number;
   ahriRWindowTimer: number;
+  // New 6-champion mechanics
+  yasuoQStacks: number;
+  yasuoQTimer: number;
+  yasuoFlow: number; // 0..100 passive shield meter
+  zedShadowPos: Vec2 | null;
+  zedShadowTimer: number;
+  zedMarkTimer: number;
+  zedMarkSourceId: string | null;
+  zedMarkStoredDamage: number;
+  jinxRocketMode: boolean;
+  vayneQBuffTimer: number;
+  vayneRTimer: number;
+  vayneStealthTimer: number;
+  vayneWTargetId: string | null;
+  vayneWStacks: number;
+  threshQMarkTimer: number;
+  threshQTargetId: string | null;
+  threshSouls: number;
+  malphiteWTimer: number;
+  // Shared buffs
   baronBuffTimer: number;
   dragonStacks: number;
   blueBuffTimer: number;
@@ -143,7 +179,7 @@ export interface ChampionEntity {
   role: Role;
   isPlayer: boolean;
   pos: Vec2;
-  facing: number; // radians
+  facing: number;
   radius: number;
   alive: boolean;
   respawnTimer: number;
@@ -168,7 +204,7 @@ export interface ChampionEntity {
   killStreak: number;
   multiKillCount: number;
   multiKillTimer: number;
-  damageContributors: Record<string, number>; // attackerId -> lastHitTime
+  damageContributors: Record<string, number>;
   lastCombatTime: number;
   attackCooldown: number;
   attackAnimTimer: number;
@@ -182,7 +218,7 @@ export interface ChampionEntity {
     onArrive?: string;
     targetId?: string;
   } | null;
-  recallTimer: number; // >0 while channeling recall
+  recallTimer: number;
   command: MoveCommand;
   effects: StatusEffects;
   aiState: string;
@@ -234,7 +270,7 @@ export interface TurretEntity {
   attackRange: number;
   attackCooldown: number;
   targetId: string | null;
-  consecutiveHits: number; // authentic ramping damage vs champions
+  consecutiveHits: number;
   requiresDestroyed: string[];
   alive: boolean;
   goldReward: number;
@@ -302,6 +338,32 @@ export interface WardEntity {
   remainingTime: number;
 }
 
+export interface WindWallEntity {
+  id: string;
+  team: Team;
+  ownerId: string;
+  a: Vec2;
+  b: Vec2;
+  center: Vec2;
+  facing: number;
+  remaining: number;
+  maxDuration: number;
+}
+
+export interface TrapEntity {
+  id: string;
+  team: Team;
+  ownerId: string;
+  pos: Vec2;
+  radius: number;
+  remaining: number;
+  armDelay: number;
+  tag: 'jinx_e' | 'thresh_r';
+  damage: number;
+  color: string;
+  triggered: boolean;
+}
+
 export interface ProjectileEntity {
   id: string;
   sourceId: string;
@@ -318,7 +380,7 @@ export interface ProjectileEntity {
   homingTargetId?: string;
   damage: number;
   damageType: DamageType;
-  pierceCount: number; // 0 = stops on first hit, >0 = pierces up to N targets, -1 = infinite
+  pierceCount: number;
   hitIds: string[];
   isAutoAttack: boolean;
   isCrit?: boolean;
@@ -361,7 +423,9 @@ export interface VfxEvent {
     | 'hook_chain'
     | 'death_burst'
     | 'recall_complete'
-    | 'click_marker';
+    | 'click_marker'
+    | 'explosion'
+    | 'wind_slash';
   pos: Vec2;
   endPos?: Vec2;
   color: string;
@@ -386,10 +450,14 @@ export interface AudioEvent {
     | 'turret_destroyed'
     | 'recall'
     | 'flash'
+    | 'wind_slash'
+    | 'explosion'
+    | 'shop_buy'
     | 'victory'
     | 'defeat';
   pos?: Vec2;
   volume?: number;
+  announceText?: string;
 }
 
 export interface Announcement {
