@@ -29,10 +29,14 @@ npm run dev
 # 4. 直接以桌面端 Electron 窗口启动（支持 F11 全屏）
 npm run electron:start
 
-# 5. 一键打包独立 Windows 安装包 & 绿色便携版 .exe（输出到 release\ 目录）
+# 5. 一键编译打包 Windows 可执行 .exe（推荐：直接双击根目录 build-exe.bat！）
+#    或者在终端运行：
+.\build-exe.bat
+#    或 PowerShell 脚本（支持 -PortableOnly 仅打单文件绿色版）：
+.\build-exe.ps1 -PortableOnly
+
+#    也可以直接通过 npm 命令打包：
 npm run build:exe
-# 或只打单文件绿色版 .exe：
-npm run build:exe:portable
 ```
 
 > 提示：如需重新生成全部 21 个 `.glb` 3D 模型或替换图标，可运行 `npm run generate:models` 与 `npm run generate:icon`。
